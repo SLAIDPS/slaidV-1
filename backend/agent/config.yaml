@@ -1,0 +1,24 @@
+agent_id: "host-01"
+display_name: "Production Server 1"
+campus: "main"
+role: "server"
+
+max_batch_size: 50
+max_batch_interval: 2.0
+
+heartbeat_interval: 10
+
+central:
+  url: "https://192.168.1.100:8443"
+  ca_cert: "/etc/slaid/ssl/ca.crt"
+  cert: "/etc/slaid/ssl/agent.crt"
+  key: "/etc/slaid/ssl/agent.key"
+
+hmac_secret: "change-me-in-production-use-a-32-char-random-string"
+
+sources:
+  audit: "/var/log/audit/audit.log"
+  auth: "/var/log/auth.log"
+  syslog: "/var/log/syslog"
+  web: ""
+  journal: ""

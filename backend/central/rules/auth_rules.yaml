@@ -1,0 +1,163 @@
+rules:
+  # ── BRUTE FORCE ──────────────────────────────────────────
+  - id: AUTH-001
+    name: SSH Brute Force
+    log_type: auth
+    type: threshold
+    severity: high
+    description: Multiple SSH failed login attempts from same source IP
+    pattern: "Failed password"
+    field: raw_message
+    group_by: source_ip
+    condition:
+      field: count
+      operator: ">="
+      value: 5
+    timeframe: 120
+    tags: [brute-force, ssh, credential-attack]
+
+  - id: AUTH-002
+    name: SSH Brute Force - High Volume
+    log_type: auth
+    type: threshold
+    severity: critical
+    description: Aggressive SSH brute force - 15+ failures in 2 minutes
+    pattern: "Failed password"
+    field: raw_message
+    group_by: source_ip
+    condition:
+      field: count
+      operator: ">="
+      value: 15
+    timeframe: 120
+    tags: [brute-force, ssh, aggressive]
+
+  - id: AUTH-003
+    name: SSH Invalid User Scanning
+    log_type: auth
+    type: threshold
+    severity: medium
+    description: Multiple invalid username attempts from same IP
+    pattern: "Invalid user"
+    field: raw_message
+    group_by: source_ip
+    condition:
+      field: count
+      operator: ">="
+      value: 3
+    timeframe: 60
+    tags: [enumeration, ssh, reconnaissance]
+
+  # ── UNAUTHORIZED ACCESS ──────────────────────────────────
+  - id: AUTH-004
+    name: Successful Brute Force Confirmed
+    log_type: auth
+    type: signature
+    severity: critical
+    description: SSH login succeeded after repeated failures (likely compromised)
+    patterns:
+      - "Accepted password"
+      - "Accepted publickey"
+    field: raw_message
+    tags: [brute-force, compromised, ssh]
+
+  - id: AUTH-005
+    name: SSH from Unknown Host
+    log_type: auth
+    type: signature
+    severity: medium
+    description: SSH connection from previously unseen IP address
+    pattern: "Accepted (password|publickey)"
+    field: raw_message
+    tags: [unauthorized-access, ssh]
+
+  # ── PRIVILEGE ESCALATION ─────────────────────────────────
+  - id: AUTH-006
+    name: Sudo to Root
+    log_type: auth
+    type: signature
+    severity: high
+    description: User escalated to root via sudo
+    pattern: "COMMAND=.*(?:/bin/|/usr/bin/)"
+    field: raw_message
+    tags: [privilege-escalation, sudo]
+
+  - id: AUTH-007
+    name: Sudo Failure
+    log_type: auth
+    type: threshold
+    severity: medium
+    description: Multiple sudo authentication failures
+    pattern: "authentication failure"
+    field: raw_message
+    group_by: user
+    condition:
+      field: count
+      operator: ">="
+      value: 3
+    timeframe: 300
+    tags: [privilege-escalation, sudo, failed]
+
+  - id: AUTH-008
+    name: Su Root Failure
+    log_type: auth
+    type: threshold
+    severity: high
+    description: Multiple failed su to root attempts
+    pattern: "FAILED SU"
+    field: raw_message
+    group_by: user
+    condition:
+      field: count
+      operator: ">="
+      value: 3
+    timeframe: 300
+    tags: [privilege-escalation, su, failed]
+
+  # ── ACCOUNT MANIPULATION ─────────────────────────────────
+  - id: AUTH-009
+    name: New User Account Created
+    log_type: auth
+    type: signature
+    severity: medium
+    description: A new user account was added to the system
+    pattern: "new user:\\s+name="
+    field: raw_message
+    tags: [persistence, account-creation]
+
+  - id: AUTH-010
+    name: User Account Deleted
+    log_type: auth
+    type: signature
+    severity: high
+    description: A user account was removed from the system
+    pattern: "delete user"
+    field: raw_message
+    tags: [account-manipulation, deletion]
+
+  - id: AUTH-011
+    name: New Group Created
+    log_type: auth
+    type: signature
+    severity: low
+    description: A new group was added to the system
+    pattern: "new group:\\s+name="
+    field: raw_message
+    tags: [account-manipulation, group]
+
+  # ── PAM / AUTH SYSTEM ────────────────────────────────────
+  - id: AUTH-012
+    name: PAM Authentication Error
+    log_type: auth
+    type: threshold
+    severity: medium
+    description: Multiple PAM authentication errors detected
+    pattern: "PAM_"
+    field: raw_message
+    group_by: source_ip
+    condition:
+      field: count
+      operator: ">="
+      value: 5
+    timeframe: 120
+    tags: [authentication, pam]

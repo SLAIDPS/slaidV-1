@@ -1,0 +1,30 @@
+version: "3.8"
+
+services:
+  slaid-agent:
+    build: .
+    container_name: slaid-agent
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ALL
+    no_new_privileges: true
+    tmpfs:
+      - /tmp:size=10m
+    volumes:
+      - /var/log/audit:/var/log/audit:ro
+      - /var/log/auth.log:/var/log/auth.log:ro
+      - /var/log/syslog:/var/log/syslog:ro
+      - /var/log/apache2:/var/log/apache2:ro
+      - agent-state:/state:rw
+      - /etc/slaid/ssl:/etc/slaid/ssl:ro
+    environment:
+      - SLAID_AGENT_ID=${SLAID_AGENT_ID:-agent-001}
+      - SLAID_AGENT_CAMPUS=${SLAID_AGENT_CAMPUS:-main}
+      - SLAID_CENTRAL_URL=${SLAID_CENTRAL_URL:-https://central.slaid.local:8443}
+      - SLAID_HMAC_SECRET=${SLAID_HMAC_SECRET}
+      - SLAID_AGENT_CA_CERT=/etc/slaid/ssl/ca.crt
+      - SLAID_AGENT_CERT=/etc/slaid/ssl/agent.crt
+      - SLAID_AGENT_KEY=/etc/slaid/ssl/agent.key
+
+volumes:
+  agent-state:

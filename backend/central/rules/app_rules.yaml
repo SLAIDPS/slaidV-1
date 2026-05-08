@@ -1,0 +1,75 @@
+# app_rules.yaml — Application log detection rules
+
+rules:
+  - id: APP_CRASH_LOOP
+    name: "Application Crash Loop"
+    log_type: app
+    type: threshold
+    severity: high
+    pattern: '(?i)app.error|application error|panic|fatal'
+    condition:
+      count: 3
+      timeframe: 60
+    tags: [crash, stability, application]
+
+  - id: APP_CONFIG_ACCESS
+    name: "Config File Accessed"
+    log_type: app
+    type: signature
+    severity: high
+    pattern: '(?i)config.access|Config file accessed|certificate.*accessed'
+    tags: [config, sensitive-file, reconnaissance]
+
+  - id: APP_SENSITIVE_DATA
+    name: "Sensitive Data Exposure"
+    log_type: app
+    type: signature
+    severity: high
+    pattern: '(?i)sensitive.data|password.*found|api_key.*found|connection string'
+    tags: [data-exposure, sensitive, credential-leak]
+
+  - id: APP_ERROR_SPIKE
+    name: "Abnormal Error Spike"
+    log_type: app
+    type: threshold
+    severity: medium
+    pattern: '(?i)ERROR|FATAL|CRITICAL'
+    condition:
+      count: 5
+      timeframe: 120
+    tags: [errors, application, spike]
+
+  - id: APP_FAILED_AUTH
+    name: "Failed Application Authentication"
+    log_type: app
+    type: threshold
+    severity: medium
+    pattern: '(?i)failed.app.auth|authentication failed|login failed'
+    condition:
+      count: 5
+      timeframe: 300
+    tags: [auth, brute-force, application]
+
+  - id: APP_PRIVILEGE_ESCALATION
+    name: "Application Privilege Escalation"
+    log_type: app
+    type: signature
+    severity: high
+    pattern: '(?i)app.privilege.escalation|setuid|setgid|elevated'
+    tags: [privilege-escalation, application]
+
+  - id: APP_UNEXPECTED_PROCESS
+    name: "Unexpected Process Detected"
+    log_type: app
+    type: signature
+    severity: medium
+    pattern: '(?i)unexpected.process|unknown process|unrecognized'
+    tags: [malware, unexpected-process]
+
+  - id: APP_LOG_TAMPERING
+    name: "Log Tampering Detected"
+    log_type: app
+    type: signature
+    severity: high
+    pattern: '(?i)log.tampering|truncated|modified externally|log.*cleared'
+    tags: [anti-forensics, log-tampering]

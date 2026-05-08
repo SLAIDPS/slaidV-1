@@ -1,0 +1,7 @@
+{
+  "block_ip": "sudo iptables -A INPUT -s {ip} -j DROP",
+  "unblock_ip": "sudo iptables -D INPUT -s {ip} -j DROP",
+  "kill_process": "sudo kill -9 {pid}",
+  "isolate_network": "sudo iptables -P INPUT DROP && sudo iptables -P OUTPUT DROP",
+  "restore_network": "sudo iptables -P INPUT ACCEPT && sudo iptables -P OUTPUT ACCEPT"
+}

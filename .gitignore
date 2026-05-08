@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+node_modules/
+.next/
+ssl/*.key
+ssl/*.csr
+ml/
+state.json
+nonces.json
+.DS_Store

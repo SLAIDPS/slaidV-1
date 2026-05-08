@@ -1,0 +1,88 @@
+# database_rules.yaml — Database log detection rules
+
+rules:
+  - id: DB_SQL_INJECTION
+    name: "SQL Injection Detected"
+    log_type: database
+    type: signature
+    severity: high
+    pattern: '(?i)(union\s+select|or\s+1\s*=\s*1|;\s*--|drop\s+table|delete\s+from\s+where|1\s*=\s*1\s*--)'
+    tags: [sql-injection, database, attack]
+
+  - id: DB_UNAUTHORIZED_TABLE
+    name: "Unauthorized Table Access"
+    log_type: database
+    type: signature
+    severity: high
+    pattern: '(?i)(credit_card|ssn|password|secret|private_key|salary|bank_account)'
+    tags: [data-exposure, database, sensitive]
+
+  - id: DB_BULK_EXTRACTION
+    name: "Bulk Data Extraction"
+    log_type: database
+    type: threshold
+    severity: high
+    pattern: '(?i)(INTO\s+OUTFILE|COPY\s+.*\s+TO|SELECT\s+.*\s+INTO\s+OUTFILE|pg_dump|mysqldump)'
+    condition:
+      count: 3
+      timeframe: 60
+    tags: [data-exfiltration, database, bulk]
+
+  - id: DB_SCHEMA_CHANGE
+    name: "Schema Modification Detected"
+    log_type: database
+    type: signature
+    severity: medium
+    pattern: '(?i)(ALTER\s+TABLE|DROP\s+TABLE|DROP\s+DATABASE|CREATE\s+TABLE|TRUNCATE\s+TABLE|RENAME\s+TABLE)'
+    tags: [schema-change, database, modification]
+
+  - id: DB_PRIVILEGE_ESCALATION
+    name: "Database Privilege Escalation"
+    log_type: database
+    type: signature
+    severity: critical
+    pattern: '(?i)(GRANT\s+ALL|GRANT\s+.*\s+TO.*WITH\s+GRANT|ALTER\s+USER|CREATE\s+USER.*ADMIN|SET\s+ROLE.*superuser)'
+    tags: [privilege-escalation, database, critical]
+
+  - id: DB_FAILED_LOGIN
+    name: "Database Failed Login"
+    log_type: database
+    type: threshold
+    severity: medium
+    pattern: '(?i)(access denied|authentication failed|login failed|password authentication failed|FATAL:\s*password)'
+    condition:
+      count: 5
+      timeframe: 300
+    tags: [brute-force, database, auth]
+
+  - id: DB_UNAUTHORIZED_CREATION
+    name: "Unauthorized Database Creation"
+    log_type: database
+    type: signature
+    severity: high
+    pattern: '(?i)(CREATE\s+DATABASE|CREATE\s+SCHEMA)'
+    tags: [unauthorized, database, creation]
+
+  - id: DB_DROP_TABLE
+    name: "DROP TABLE Detected"
+    log_type: database
+    type: signature
+    severity: critical
+    pattern: '(?i)DROP\s+TABLE\s+(IF\s+EXISTS\s+)?\w+'
+    tags: [destruction, database, critical]
+
+  - id: DB_BACKUP_EXPORT
+    name: "Database Backup Export"
+    log_type: database
+    type: signature
+    severity: medium
+    pattern: '(?i)(pg_dump|mysqldump|exp\s+|expdp\s|BACKUP\s+DATABASE|RESTORE\s+FILELISTONLY)'
+    tags: [backup, database, export]
+
+  - id: DB_CREDENTIAL_IN_QUERY
+    name: "Credential Exposed in Query"
+    log_type: database
+    type: signature
+    severity: high
+    pattern: '(?i)(PASSWORD\s*=|CREATE\s+USER.*PASSWORD|GRANT.*IDENTIFIED\s+BY)'
+    tags: [credential-leak, database, sensitive]

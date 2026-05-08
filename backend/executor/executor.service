@@ -1,0 +1,15 @@
+[Unit]
+Description=SLAID Action Executor
+After=network.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /opt/slaid/executor/executor.py
+Restart=always
+RestartSec=5
+Environment=SLAID_EXECUTOR_HMAC_SECRET=change-me
+Environment=SLAID_EXECUTOR_SAFE_MODE=false
+
+[Install]
+WantedBy=multi-user.target

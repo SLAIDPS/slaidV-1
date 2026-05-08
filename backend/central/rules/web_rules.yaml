@@ -1,0 +1,131 @@
+# web_rules.yaml — Web access log detection rules
+
+rules:
+  - id: WEB_SQL_INJECTION
+    name: "SQL Injection Attempt"
+    log_type: web
+    type: signature
+    severity: critical
+    pattern: '(?i)(sql.injection|1.OR.1=1|OR.1=1|union.select|union select|%27|%22|1=1--)'
+    tags: [sql-injection, web, attack, critical]
+
+  - id: WEB_XSS
+    name: "Cross-Site Scripting Attempt"
+    log_type: web
+    type: signature
+    severity: high
+    pattern: '(?i)(xss|<script>|javascript:|alert\s*\(|onerror|onload|%3cscript)'
+    tags: [xss, web, attack]
+
+  - id: WEB_DIR_TRAVERSAL
+    name: "Directory Traversal Attempt"
+    log_type: web
+    type: signature
+    severity: high
+    pattern: '(?i)(directory.traversal|\.\./|%2e%2e|etc/passwd|\.\.\\)'
+    tags: [path-traversal, web, attack]
+
+  - id: WEB_PATH_SCANNING
+    name: "Path Scanning Detected"
+    log_type: web
+    type: signature
+    severity: medium
+    pattern: '(?i)(path.scanning|wp-admin|phpmyadmin|/\.env|backup\.sql|config\.php|\.htaccess|wp-config)'
+    tags: [scanning, reconnaissance, web]
+
+  - id: WEB_SHELL_UPLOAD
+    name: "Web Shell Upload Attempt"
+    log_type: web
+    type: signature
+    severity: critical
+    pattern: '(?i)(web.shell|shell\.php|upload.*\.php|eval.*\$_POST|eval.*\$_GET)'
+    tags: [web-shell, upload, malware, critical]
+
+  - id: WEB_SCANNER
+    name: "Security Scanner Detected"
+    log_type: web
+    type: signature
+    severity: medium
+    pattern: '(?i)(scanner|nikto|nmap|nessus|sqlmap|dirbuster|gobuster|masscan|nuclei|burpsuite)'
+    tags: [scanner, reconnaissance, web]
+
+  - id: WEB_RATE_LIMITING
+    name: "HTTP Rate Limit Exceeded"
+    log_type: web
+    type: threshold
+    severity: medium
+    pattern: '(?i)GET /api/data'
+    condition:
+      count: 10
+      timeframe: 10
+    tags: [rate-limit, flood, web]
+
+  - id: WEB_SSRF
+    name: "Server-Side Request Forgery"
+    log_type: web
+    type: signature
+    severity: high
+    pattern: '(?i)(ssrf|127\.0\.0\.1|localhost|169\.254\.169\.254|metadata\.google)'
+    tags: [ssrf, web, attack]
+
+  - id: WEB_RFI
+    name: "Remote File Inclusion"
+    log_type: web
+    type: signature
+    severity: high
+    pattern: '(?i)(rfi|=https?://[^&\s]+\.php|=https?://[^&\s]+\.txt)'
+    tags: [rfi, web, attack]
+
+  - id: WEB_COMMAND_INJECTION
+    name: "Command Injection Attempt"
+    log_type: web
+    type: signature
+    severity: critical
+    pattern: '(?i)(command.injection|;.*cat\b|;.*ls\b|;.*id\b|;.*whoami|`[^`]+`|\$\()'
+    tags: [command-injection, web, attack, critical]
+
+  - id: WEB_PROTOCOL_VIOLATION
+    name: "HTTP Protocol Violation"
+    log_type: web
+    type: signature
+    severity: low
+    pattern: '(?i)(protocol.violation|HTTP/0\.9|malformed request)'
+    tags: [protocol, web]
+
+  - id: WEB_LARGE_RESPONSE
+    name: "Abnormally Large Response"
+    log_type: web
+    type: signature
+    severity: low
+    pattern: '(?i)(large.response|response.*size.*\d{6,})'
+    tags: [data-exfiltration, web]
+
+  - id: WEB_FLOOD
+    name: "HTTP Flood Detected"
+    log_type: web
+    type: threshold
+    severity: high
+    pattern: 'GET /api/data'
+    condition:
+      count: 15
+      timeframe: 10
+    tags: [flood, dos, web]
+
+  - id: WEB_LFI
+    name: "Local File Inclusion"
+    log_type: web
+    type: signature
+    severity: high
+    pattern: '(?i)(lfi|/etc/passwd|/etc/shadow|/proc/self|php://filter|file://)'
+    tags: [lfi, web, attack]
+
+  - id: WEB_FORBIDDEN_ACCESS
+    name: "Repeated Forbidden Access"
+    log_type: web
+    type: threshold
+    severity: medium
+    pattern: '(?i)Status 403|" 403 '
+    condition:
+      count: 3
+      timeframe: 60
+    tags: [forbidden, unauthorized, web]

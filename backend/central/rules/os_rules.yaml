@@ -1,0 +1,106 @@
+# os_rules.yaml — OS / Syslog detection rules
+
+rules:
+  - id: OS_REVERSE_SHELL
+    name: "Reverse Shell Detected"
+    log_type: os
+    type: signature
+    severity: critical
+    pattern: '(?i)reverse.shell|Connection from.*:\d+ to .*:\d+ established'
+    tags: [reverse-shell, network, critical]
+
+  - id: OS_DNS_TUNNELING
+    name: "DNS Tunneling Detected"
+    log_type: os
+    type: signature
+    severity: high
+    pattern: '(?i)dns.tunneling|Query:.*data\.evil\.com|Query:.*[a-f0-9]{6,}\.'
+    tags: [dns-tunneling, exfiltration, network]
+
+  - id: OS_SECURITY_SERVICE_STOPPED
+    name: "Security Service Stopped"
+    log_type: os
+    type: signature
+    severity: critical
+    pattern: '(?i)(Stopped|Stopping).*(fail2ban|ufw|iptables|firewalld|auditd|selinux)'
+    tags: [security-tool, service-stopped, critical]
+
+  - id: OS_SUSPICIOUS_KERNEL_MODULE
+    name: "Suspicious Kernel Module Loaded"
+    log_type: os
+    type: signature
+    severity: high
+    pattern: '(?i)kernel.module.load|module.*loaded'
+    tags: [kernel-module, rootkit, persistence]
+
+  - id: OS_SUID_BINARY
+    name: "SUID Binary Execution"
+    log_type: os
+    type: signature
+    severity: high
+    pattern: '(?i)suid.binary.executed|SUID.*executed'
+    tags: [suid, privilege-escalation]
+
+  - id: OS_CRON_MODIFICATION
+    name: "Crontab Modification"
+    log_type: os
+    type: signature
+    severity: medium
+    pattern: '(?i)cron.modification|crontab.*REPLACE|crontab.*DELETE'
+    tags: [cron, persistence, modification]
+
+  - id: OS_TEMP_EXECUTION
+    name: "Execution from Temp Directory"
+    log_type: os
+    type: signature
+    severity: medium
+    pattern: '(?i)temp.execution|Exec of /tmp/'
+    tags: [temp-dir, suspicious-execution]
+
+  - id: OS_AUDITD_DISABLED
+    name: "Auditd Disabled"
+    log_type: os
+    type: signature
+    severity: critical
+    pattern: '(?i)auditd.disabled|auditd error|auditd stopped'
+    tags: [auditd, anti-forensics, critical]
+
+  - id: OS_OOM_KILL
+    name: "OOM Kill Detected"
+    log_type: os
+    type: signature
+    severity: medium
+    pattern: '(?i)oom.kill|Out of memory|Killed process'
+    tags: [resource-exhaustion, oom]
+
+  - id: OS_CORE_DUMP
+    name: "Core Dump Generated"
+    log_type: os
+    type: signature
+    severity: low
+    pattern: '(?i)core.dump|core dumped'
+    tags: [crash, core-dump]
+
+  - id: OS_USB_DEVICE
+    name: "USB Device Connected"
+    log_type: os
+    type: signature
+    severity: low
+    pattern: '(?i)usb.device|new USB device'
+    tags: [usb, hardware, physical-access]
+
+  - id: OS_NEW_SYSTEMD_SERVICE
+    name: "New Systemd Service Created"
+    log_type: os
+    type: signature
+    severity: medium
+    pattern: '(?i)new.systemd.service|Created slice|Started.*\.service'
+    tags: [systemd, persistence, service]
+
+  - id: OS_SUSPICIOUS_CONNECTION
+    name: "Suspicious Network Connection"
+    log_type: os
+    type: signature
+    severity: medium
+    pattern: '(?i)suspicious.connection|unusual connection'
+    tags: [network, suspicious]
