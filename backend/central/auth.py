@@ -1,71 +1,93 @@
-"""SLAID Authentication utilities — password hashing, JWT, random ID generation."""
 from __future__ import annotations
-import secrets
+
 import hashlib
-from datetime import datetime, timedelta, timezone
+import hmac
+import json
+import secrets
+import base64
+from datetime import UTC, datetime, timedelta
+
+try:
+    import bcrypt
+except Exception:
+    bcrypt = None
+
+from central.config import JWT_ALGORITHM, JWT_EXPIRE_MINUTES, JWT_SECRET
 
 
 def hash_password(password: str) -> str:
-    """Hash password with SHA-256 (bcrypt if available)."""
-    try:
-        import bcrypt
+    if bcrypt is not None:
         return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-    except ImportError:
-        # Fallback if bcrypt not installed
-        salt = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
-        return f"sha256${salt}${hashlib.sha256(f'{salt}{password}'.encode()).hexdigest()}"
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 260_000).hex()
+    return f"pbkdf2${salt}${digest}"
 
 
-def verify_password(password: str, hashed: str) -> bool:
-    """Verify password against hash."""
-    if hashed.startswith("sha256$"):
-        _, salt, _ = hashed.split("$", 2)
-        computed = f"sha256${salt}${hashlib.sha256(f'{salt}{password}'.encode()).hexdigest()}"
-        return secrets.compare_digest(computed, hashed)
+def verify_password(password: str, password_hash: str) -> bool:
+    if password_hash.startswith("pbkdf2$"):
+        try:
+            _, salt, expected = password_hash.split("$", 2)
+            digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 260_000).hex()
+            return hmac.compare_digest(digest, expected)
+        except ValueError:
+            return False
+    if bcrypt is None:
+        return False
     try:
-        import bcrypt
-        return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
-    except ImportError:
+        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    except ValueError:
         return False
 
 
-def create_jwt_token(user_id: str, username: str, role: str, secret: str,
-                      algorithm: str = "HS256", expire_minutes: int = 60) -> str:
-    """Create a JWT token."""
+def create_access_token(subject: str, role: str) -> str:
+    now = datetime.now(UTC)
+    payload = {
+        "sub": subject,
+        "role": role,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=JWT_EXPIRE_MINUTES)).timestamp()),
+    }
+    header = {"alg": JWT_ALGORITHM, "typ": "JWT"}
+    header_b64 = _b64url(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+    payload_b64 = _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{header_b64}.{payload_b64}".encode("utf-8")
+    signature = hmac.new(JWT_SECRET.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    return f"{header_b64}.{payload_b64}.{_b64url(signature)}"
+
+
+def decode_access_token(token: str) -> dict:
     try:
-        import jwt
-        payload = {
-            "sub": user_id,
-            "username": username,
-            "role": role,
-            "exp": datetime.now(timezone.utc) + timedelta(minutes=expire_minutes),
-            "iat": datetime.now(timezone.utc),
-        }
-        return jwt.encode(payload, secret, algorithm=algorithm)
-    except ImportError:
-        import base64, json
-        # Fallback: simple token (NOT for production)
-        token_data = f"{user_id}:{username}:{role}:{secrets.token_hex(16)}"
-        return base64.urlsafe_b64encode(token_data.encode()).decode()
+        header_b64, payload_b64, signature_b64 = token.split(".", 2)
+    except ValueError as exc:
+        raise ValueError("Malformed token") from exc
+
+    signing_input = f"{header_b64}.{payload_b64}".encode("utf-8")
+    expected_signature = hmac.new(JWT_SECRET.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    provided_signature = _b64url_decode(signature_b64)
+    if not hmac.compare_digest(expected_signature, provided_signature):
+        raise ValueError("Invalid token signature")
+
+    payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    if int(payload.get("exp", 0)) < int(datetime.now(UTC).timestamp()):
+        raise ValueError("Token expired")
+    return payload
 
 
-def verify_jwt_token(token: str, secret: str, algorithm: str = "HS256") -> dict | None:
-    """Verify and decode a JWT token. Returns payload or None."""
-    try:
-        import jwt
-        return jwt.decode(token, secret, algorithms=[algorithm])
-    except ImportError:
-        import base64
-        try:
-            data = base64.urlsafe_b64decode(token).decode()
-            parts = data.split(":")
-            return {"sub": parts[0], "username": parts[1], "role": parts[2]}
-        except Exception:
-            return None
-    except Exception:
-        return None
+def random_id(prefix: str) -> str:
+    return f"{prefix}-{secrets.token_hex(6)}"
 
 
-def random_id(prefix: str = "") -> str:
-    """Generate a random ID with optional prefix."""
-    return f"{prefix}_{secrets.token_hex(8)}"
+def audit_hash(previous_hash: str | None, payload: dict) -> str:
+    digest = hashlib.sha256()
+    digest.update((previous_hash or "").encode("utf-8"))
+    digest.update(repr(sorted(payload.items())).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(data: str) -> bytes:
+    padding = "=" * (-len(data) % 4)
+    return base64.urlsafe_b64decode((data + padding).encode("ascii"))

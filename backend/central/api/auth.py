@@ -1,63 +1,97 @@
-"""SLAID Auth API — Login, token refresh."""
 from __future__ import annotations
-import logging
-from datetime import datetime, timezone
-from typing import Any
+
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
-from central.auth import verify_password, create_jwt_token
-from central.config import JWT_SECRET, JWT_ALGORITHM, JWT_EXPIRE_MINUTES
-
-log = logging.getLogger("slaid.central.api.auth")
-router = APIRouter(tags=["auth"])
+from central.auth import create_access_token, decode_access_token, verify_password
+from central.permissions import actions_for_role, pages_for_role
 
 
-@router.post("/api/v1/auth/login")
-async def login(request: Request):
-    body = await request.json()
-    username = body.get("username", "")
-    password = body.get("password", "")
+router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
-    if not username or not password:
-        raise HTTPException(status_code=400, detail="Missing username or password")
 
-    store = request.app.state.store
-    user = await store.get_user_by_username(username)
+class LoginRequest(BaseModel):
+    identifier: str
+    password: str
 
-    if not user or not user.get("is_active", False):
+
+@router.post("/login")
+async def login(payload: LoginRequest, request: Request):
+    user = await request.app.state.store.get_user_by_username(payload.identifier)
+    if not user:
+        user = await request.app.state.store.get_user_by_email(payload.identifier)
+
+    if not user or not verify_password(payload.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    if not verify_password(password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-
-    token = create_jwt_token(
-        user["user_id"], username, user["role"],
-        JWT_SECRET, JWT_ALGORITHM, JWT_EXPIRE_MINUTES,
+    await request.app.state.store.update_user(
+        user["username"],
+        {"last_login": datetime.now(UTC)},
     )
-
-    await store.update_user(username, {"last_login": datetime.now(timezone.utc).isoformat()})
-
-    await store.append_audit_event({
-        "actor_id": user["user_id"],
-        "actor_username": username,
-        "actor_ip": request.client.host if request.client else "unknown",
-        "action": "login",
-        "target_type": "user",
-        "target_id": username,
-        "before": {},
-        "after": {"status": "success"},
-        "timestamp": datetime.now(timezone.utc),
-    })
-
+    token = create_access_token(user["username"], user["role"])
+    await request.app.state.store.append_audit_event(
+        {
+            "actor_id": user["user_id"],
+            "actor_username": user["username"],
+            "actor_ip": request.client.host if request.client else "unknown",
+            "action": "login",
+            "target_type": "user",
+            "target_id": user["user_id"],
+            "before": None,
+            "after": {"role": user["role"]},
+            "timestamp": datetime.now(UTC),
+        }
+    )
     return {
-        "token": token,
+        "access_token": token,
         "token_type": "bearer",
-        "expires_in": JWT_EXPIRE_MINUTES * 60,
         "user": {
             "user_id": user["user_id"],
             "username": user["username"],
             "role": user["role"],
-            "full_name": user.get("full_name", ""),
+            "full_name": user.get("full_name"),
+            "pages": pages_for_role(user["role"]),
+            "actions": actions_for_role(user["role"]),
         },
     }
+
+
+@router.post("/logout")
+async def logout():
+    return {"status": "ok"}
+
+
+@router.get("/me")
+async def get_me(request: Request):
+    from fastapi import Depends
+    from central.middleware.rbac import get_current_user
+    user = await get_current_user(request)
+    return {
+        "user_id": user["user_id"],
+        "username": user["username"],
+        "role": user["role"],
+        "full_name": user.get("full_name"),
+        "pages": pages_for_role(user["role"]),
+        "actions": actions_for_role(user["role"]),
+    }
+
+
+@router.get("/providers")
+async def get_providers():
+    return {"local": True, "oidc": False}
+
+
+class RefreshRequest(BaseModel):
+    token: str
+
+
+@router.post("/token/refresh")
+async def refresh_token(payload: RefreshRequest, request: Request):
+    claims = decode_access_token(payload.token)
+    user = await request.app.state.store.get_user_by_username(claims.get("sub", ""))
+    if not user:
+        raise HTTPException(status_code=401, detail="Unknown user")
+    token = create_access_token(user["username"], user["role"])
+    return {"access_token": token, "token_type": "bearer"}

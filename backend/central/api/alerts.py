@@ -1,61 +1,131 @@
-"""SLAID Alerts API — List, update, manage alerts."""
+"""Alerts query endpoint — returns alerts in both paginated (Next.js dashboard)
+and plain-array (Vite dashboards) formats.
+
+Dashboard field mapping:
+  Backend field        ->  Dashboard field
+  alert_id             ->  id
+  created_at           ->  timestamp
+  agent_id             ->  source_agent
+  detection_result     ->  event_type
+  (not stored)         ->  rule_ids = []
+  (not stored)         ->  ml_anomaly_score = null
+  (not stored)         ->  raw_event = {}
+
+When 'page' query param is provided, returns paginated envelope:
+  { data: [...], total: N, page: N, limit: N, total_pages: N }
+
+Otherwise returns plain array for backward compatibility.
+"""
 from __future__ import annotations
-import logging
-from datetime import datetime, timezone
+
+import math
+from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
-log = logging.getLogger("slaid.central.api.alerts")
-router = APIRouter(tags=["alerts"])
+from central.middleware.rbac import require_permission
 
 
-@router.get("/api/v1/alerts")
+router = APIRouter(prefix="/api/v1", tags=["alerts"])
+
+
+def _transform_alert(alert: dict[str, Any]) -> dict[str, Any]:
+    """Transform backend alert to dashboard-expected shape.
+    Keeps original fields too so Vite dashboards still work.
+    """
+    created_at = alert.get("created_at")
+    if isinstance(created_at, datetime):
+        created_at = created_at.isoformat()
+
+    updated_at = alert.get("updated_at")
+    if isinstance(updated_at, datetime):
+        updated_at = updated_at.isoformat()
+
+    return {
+        # Dashboard fields (Next.js)
+        "id": alert.get("alert_id", ""),
+        "timestamp": created_at or "",
+        "source_agent": alert.get("agent_id", "unknown"),
+        "event_type": alert.get("detection_result", alert.get("title", "")),
+        "rule_ids": [],
+        "ml_anomaly_score": None,
+        "raw_event": {},
+        # Original backend fields (kept for Vite dashboards)
+        "alert_id": alert.get("alert_id"),
+        "agent_id": alert.get("agent_id"),
+        "campus": alert.get("campus"),
+        "severity": alert.get("severity", "low"),
+        "threat_score": alert.get("threat_score", 0),
+        "detection_result": alert.get("detection_result"),
+        "title": alert.get("title"),
+        "description": alert.get("description", ""),
+        "status": alert.get("status", "new"),
+        "assigned_to": alert.get("assigned_to"),
+        "recommended_action": alert.get("recommended_action"),
+        "ai_summary": alert.get("ai_summary"),
+        "created_at": created_at,
+        "updated_at": updated_at,
+    }
+
+
+@router.get("/alerts")
 async def list_alerts(
     request: Request,
-    status: str = Query(None),
-    severity: str = Query(None),
-    agent_id: str = Query(None),
-    assigned_to: str = Query(None),
-    from_time: str = Query(None),
-    to_time: str = Query(None),
-    query: str = Query(None),
-    limit: int = Query(200),
+    status: str | None = None,
+    severity: str | None = None,
+    assigned_to: str | None = None,
+    agent_id: str | None = None,
+    source_agent: str | None = None,
+    from_time: datetime | None = None,
+    to_time: datetime | None = None,
+    q: str | None = None,
+    search: str | None = None,
+    page: int = Query(1, ge=1),
+    limit: int = Query(25, ge=1, le=200),
+    _user=Depends(require_permission("A1")),
 ):
     store = request.app.state.store
-    ft = datetime.fromisoformat(from_time) if from_time else None
-    tt = datetime.fromisoformat(to_time) if to_time else None
+
+    # Map dashboard search param to backend query param
+    query = q or search
+    # Map dashboard source_agent filter to backend agent_id
+    effective_agent = agent_id or source_agent
+
+    if page > 0:
+        # Paginated mode — Next.js dashboard sends page=1&limit=25
+        all_alerts = await store.list_alerts(
+            status=status,
+            severity=severity,
+            assigned_to=assigned_to,
+            agent_id=effective_agent,
+            from_time=from_time,
+            to_time=to_time,
+            query=query,
+            limit=10000,
+        )
+        total = len(all_alerts)
+        total_pages = max(1, math.ceil(total / limit))
+        start = (page - 1) * limit
+        page_alerts = all_alerts[start : start + limit]
+
+        return {
+            "data": [_transform_alert(a) for a in page_alerts],
+            "total": total,
+            "page": page,
+            "limit": limit,
+            "total_pages": total_pages,
+        }
+
+    # Plain array mode — backward compatible for Vite dashboards
     alerts = await store.list_alerts(
-        status=status, severity=severity, agent_id=agent_id,
-        assigned_to=assigned_to, from_time=ft, to_time=tt,
-        query=query, limit=limit,
+        status=status,
+        severity=severity,
+        assigned_to=assigned_to,
+        agent_id=effective_agent,
+        from_time=from_time,
+        to_time=to_time,
+        query=query,
+        limit=limit,
     )
-    return {"alerts": alerts, "count": len(alerts)}
-
-
-@router.patch("/api/v1/alerts/{alert_id}")
-async def update_alert(alert_id: str, request: Request):
-    body = await request.json()
-    status = body.get("status")
-    notes = body.get("notes")
-
-    if not status:
-        raise HTTPException(status_code=400, detail="Missing status")
-
-    store = request.app.state.store
-    actor = body.get("actor", "unknown")
-
-    result = await store.update_alert(alert_id, status, notes, actor)
-    if not result:
-        raise HTTPException(status_code=404, detail="Alert not found")
-
-    await store.append_audit_event({
-        "actor_id": actor, "actor_username": actor,
-        "actor_ip": request.client.host if request.client else "unknown",
-        "action": f"alert.{status}", "target_type": "alert",
-        "target_id": alert_id, "before": {"status": result.get("status")},
-        "after": {"status": status, "notes": notes},
-        "timestamp": datetime.now(timezone.utc),
-    })
-
-    return result
+    return [_transform_alert(a) for a in alerts]
