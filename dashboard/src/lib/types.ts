@@ -10,6 +10,7 @@ export interface Alert {
   description: string;
   raw_event: Record<string, unknown>;
   status: "new" | "investigating" | "resolved" | "false_positive";
+  notes?: string | null;
 }
 
 export interface Agent {
@@ -82,7 +83,7 @@ export interface WebSocketMessage {
 
 export interface AuthUser {
   username: string;
-  role: "admin" | "analyst" | "viewer";
+  role: "admin" | "security_user" | "analyst" | "viewer";
   token: string;
 }
 

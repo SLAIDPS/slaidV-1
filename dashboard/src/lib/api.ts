@@ -35,13 +35,14 @@ export const api = {
     login: async (username: string, password: string): Promise<AuthUser> => {
       const res: any = await request("/api/v1/auth/login", {
         method: "POST",
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ identifier: username, password }),
       });
       const backendUser = res.user || res;
+      const token = res.access_token || res.token || backendUser.token || "";
       return {
         username: backendUser.username || username,
         role: backendUser.role || "viewer",
-        token: res.token || backendUser.token || "",
+        token,
       };
     },
     me: () => request<AuthUser>("/api/v1/auth/me"),

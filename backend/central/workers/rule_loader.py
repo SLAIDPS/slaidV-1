@@ -24,6 +24,8 @@ class Rule:
     pattern: str = ""              # regex for signature type
     condition: dict = field(default_factory=dict)  # for threshold/correlation
     tags: list = field(default_factory=list)
+    description: str = ""
+    suggested_action: str = ""
 
 
 class RuleLoader:
@@ -51,15 +53,34 @@ class RuleLoader:
         for item in rules_data:
             if not isinstance(item, dict):
                 continue
+            pattern = (item.get("pattern") or "").strip()
+            patterns = item.get("patterns")
+            if not pattern and isinstance(patterns, list) and patterns:
+                pattern = "|".join(f"({p})" for p in patterns if isinstance(p, str))
+
+            cond = dict(item.get("condition") or {})
+            tf = item.get("timeframe")
+            if tf is not None and "timeframe" not in cond:
+                cond["timeframe"] = int(tf)
+            if item.get("type") == "threshold" and "count" not in cond:
+                v = cond.get("value")
+                if v is not None:
+                    try:
+                        cond["count"] = int(v)
+                    except (TypeError, ValueError):
+                        cond["count"] = 5
+
             rule = Rule(
                 id=item.get("id", ""),
                 name=item.get("name", ""),
                 log_type=item.get("log_type", ""),
                 type=item.get("type", "signature"),
                 severity=item.get("severity", "medium"),
-                pattern=item.get("pattern", ""),
-                condition=item.get("condition", {}),
+                pattern=pattern,
+                condition=cond,
                 tags=item.get("tags", []),
+                description=(item.get("description") or "")[:500],
+                suggested_action=(item.get("suggested_action") or "")[:120],
             )
             if rule.id:
                 loaded.append(rule)

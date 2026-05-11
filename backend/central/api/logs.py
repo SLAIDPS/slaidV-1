@@ -7,7 +7,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from central.parsers import PARSERS
 
@@ -22,7 +23,7 @@ async def ingest_logs(request: Request):
     try:
         payload = json.loads(body)
     except json.JSONDecodeError:
-        return Response(content={"error": "invalid JSON"}, status_code=400)
+        return JSONResponse(content={"error": "invalid JSON"}, status_code=400)
 
     agent_id = request.headers.get("X-Agent-ID", payload.get("agent_id", ""))
     batch_id = payload.get("batch_id", "")
@@ -30,11 +31,13 @@ async def ingest_logs(request: Request):
     hmac_sig = request.headers.get("X-HMAC-SHA256", "")
 
     if not agent_id or not logs:
-        return Response(content={"error": "missing agent_id or logs"}, status_code=400)
+        return JSONResponse(content={"error": "missing agent_id or logs"}, status_code=400)
 
     store = request.app.state.store
     config = await store.get_config()
-    hmac_secret = config.get("hmac_secret", request.app.state.runtime.rule_engine.stats.get("hmac_secret", ""))
+    hmac_secret = config.get("hmac_secret", "") or getattr(
+        request.app.state.runtime.rule_engine, "stats", {}
+    ).get("hmac_secret", "")
     from central.config import HMAC_SHARED_SECRET
     if HMAC_SHARED_SECRET and HMAC_SHARED_SECRET != "change-me":
         hmac_secret = HMAC_SHARED_SECRET
@@ -45,11 +48,11 @@ async def ingest_logs(request: Request):
         ).hexdigest()
         if not hmac_mod.compare_digest(hmac_sig, expected):
             log.warning("HMAC verification failed for agent=%s", agent_id)
-            return Response(content={"error": "invalid HMAC signature"}, status_code=401)
+            return JSONResponse(content={"error": "invalid HMAC signature"}, status_code=401)
 
     ok = await store.check_and_store_batch(batch_id, agent_id)
     if not ok:
-        return Response(content={"error": "duplicate batch"}, status_code=409)
+        return JSONResponse(content={"error": "duplicate batch"}, status_code=409)
 
     queues = request.app.state.queues
     received_at = datetime.now(timezone.utc)
@@ -102,7 +105,7 @@ async def ingest_logs(request: Request):
         "role": payload.get("role"),
     })
 
-    return Response(
+    return JSONResponse(
         content={
             "status": "accepted",
             "batch_id": batch_id,
@@ -119,11 +122,11 @@ async def heartbeat(request: Request):
     try:
         payload = json.loads(body)
     except json.JSONDecodeError:
-        return Response(content={"error": "invalid JSON"}, status_code=400)
+        return JSONResponse(content={"error": "invalid JSON"}, status_code=400)
 
     agent_id = payload.get("agent_id", request.headers.get("X-Agent-ID", ""))
     if not agent_id:
-        return Response(content={"error": "missing agent_id"}, status_code=400)
+        return JSONResponse(content={"error": "missing agent_id"}, status_code=400)
 
     store = request.app.state.store
     now = datetime.now(timezone.utc)

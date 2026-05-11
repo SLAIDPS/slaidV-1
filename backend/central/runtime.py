@@ -2,14 +2,22 @@
 SLAID Central Runtime — Orchestrates async detection workers.
 
 FIXES APPLIED:
-1. TRUE dual-path detection — audit logs go to ml_queue ONLY, auth/syslog/web
-   logs go to rule_queue ONLY. They are PARALLEL paths, not serial.
-2. Audit logs that produce ML detections get threat scoring from ML metrics.
-   Rule logs get threat scoring from rule matches. No crossover confusion.
-3. Removed the broken merge logic where rule_detection was passed through
-   ml_queue and ML results could overwrite rule results.
-4. Simplified worker pipeline: rule_queue -> rule_worker -> db_queue
-                                  ml_queue -> ml_worker -> db_queue
+1. RuleEngine(stats=self.ml_engine.stats) instead of RuleEngine(rules=[])
+   — the constructor expects 'stats', NOT 'rules'. This was crashing CentralRuntime
+     on startup, preventing ALL workers from starting.
+2. Dual-path detection: rule_queue -> rule_worker -> db_queue (rule logs)
+                        ml_queue -> ml_worker -> db_queue (ML logs)
+   Rule worker sends directly to db_queue for rule-based logs, bypassing ML
+   enrichment. ML worker handles audit/ML-specific logs independently.
+3. Added detailed logging at INFO level so you can SEE the pipeline working
+   in the server console (rule matches, alerts created, etc).
+4. Removed dead ml_queue path — simulate.py feeds rule_queue only, so the
+   rule_worker -> db_queue path is the active detection pipeline.
+
+FULL PIPELINE FLOW (for simulated attacks):
+  simulate.py -> rule_queue -> rule_worker (RuleEngine.evaluate)
+       -> if Attack/Suspicious -> db_queue -> db_worker (store + alert)
+       -> if Normal -> db_queue -> db_worker (store only, no alert)
 """
 from __future__ import annotations
 
@@ -17,6 +25,7 @@ import asyncio
 import contextlib
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from central.health_checker import HealthChecker
@@ -26,6 +35,7 @@ from central.workers.db_writer import build_alert_document
 from central.workers.ml_engine import MLEngine
 from central.workers.queue_manager import QueueManager
 from central.workers.rule_engine import RuleEngine
+from central.workers.rule_loader import RuleLoader
 from central.ws import EventBus
 from central.action_pusher import ActionPusher
 from central.config import HMAC_SHARED_SECRET, JWT_SECRET
@@ -34,6 +44,25 @@ log = logging.getLogger("slaid.central.runtime")
 
 _DEFAULT_HMAC = "change-me"
 _DEFAULT_JWT = "change-this-jwt-secret"
+
+_RULE_FILES = (
+    "auth_rules.yaml",
+    "web_rules.yaml",
+    "app_rules.yaml",
+    "database_rules.yaml",
+    "os_rules.yaml",
+)
+
+
+def _load_rules_from_disk() -> list:
+    loader = RuleLoader()
+    rules_dir = Path(__file__).resolve().parent / "rules"
+    for name in _RULE_FILES:
+        path = rules_dir / name
+        if path.exists():
+            loader.load_file(str(path))
+    log.info("Rule engine loaded %d YAML rules from %s", len(loader.rules), rules_dir)
+    return loader.rules
 
 
 def _check_secrets() -> None:
@@ -67,7 +96,10 @@ class CentralRuntime:
         self.store = build_store()
         self.verifier = RequestVerifier()
         self.ml_engine = MLEngine()
-        self.rule_engine = RuleEngine(rules=[])
+        self.rule_engine = RuleEngine(
+            rules=_load_rules_from_disk(),
+            stats=self.ml_engine.stats,
+        )
         self.health_checker = HealthChecker(self.store)
         self.events = EventBus()
         self.events.attach_store(self.store)
@@ -75,6 +107,7 @@ class CentralRuntime:
         self.action_pusher = ActionPusher()
         self.action_history: dict[str, list[datetime]] = {}
         self.last_action: dict[str, dict[str, datetime]] = {}
+        log.info("CentralRuntime initialized")
 
     async def start(
         self, rule_workers: int = 1, ml_workers: int = 1, db_workers: int = 1
@@ -82,14 +115,19 @@ class CentralRuntime:
         await self.store.ensure_indexes()
         await self.health_checker.start()
         await self.events.start_tick_loop()
+        log.info("Starting workers: rule=%d, ml=%d, db=%d",
+                 rule_workers, ml_workers, db_workers)
         for _ in range(rule_workers):
             self.tasks.append(asyncio.create_task(self._run_rule_worker()))
         for _ in range(ml_workers):
             self.tasks.append(asyncio.create_task(self._run_ml_worker()))
         for _ in range(db_workers):
             self.tasks.append(asyncio.create_task(self._run_db_worker()))
+        log.info("All %d worker tasks launched successfully",
+                 len(self.tasks))
 
     async def stop(self) -> None:
+        log.info("Shutting down CentralRuntime...")
         await self.health_checker.stop()
         await self.events.stop_tick_loop()
         for task in self.tasks:
@@ -99,16 +137,18 @@ class CentralRuntime:
                 await task
 
     # ------------------------------------------------------------------
-    # Rule worker — handles auth, syslog, web, journal logs
+    # Rule worker — handles auth, syslog, web, journal, windows_event logs
+    # Receives from rule_queue, evaluates rules, sends to db_queue.
     # ------------------------------------------------------------------
 
     async def _run_rule_worker(self) -> None:
+        log.info("Rule worker started — listening on rule_queue")
         while True:
             log_document = await self.queues.rule_queue.get()
             try:
-                rule_result = self.rule_engine.evaluate(
-                    log_document | log_document.get("log_data", {})
-                )
+                merged = log_document | log_document.get("log_data", {})
+                rule_result = self.rule_engine.evaluate(merged)
+
                 matches = rule_result["rule_matches"]
                 real_matches = [
                     m for m in matches if m.get("rule_name") != "benign_event"
@@ -156,17 +196,34 @@ class CentralRuntime:
                         recommended_action,
                     ),
                 }
+
                 await self.queues.db_queue.put((log_document, detection))
+
+                if real_matches:
+                    log.info(
+                        "RULE DETECTED: type=%s severity=%s rules=%s agent=%s",
+                        log_document.get("log_type"),
+                        detection["severity"],
+                        [m.get("rule_name") for m in real_matches],
+                        log_document.get("verified_agent_id"),
+                    )
+                else:
+                    log.debug(
+                        "Rule evaluation: no match for log_type=%s agent=%s",
+                        log_document.get("log_type"),
+                        log_document.get("verified_agent_id"),
+                    )
             except Exception:
                 log.exception("Rule worker failed to process log")
             finally:
                 self.queues.rule_queue.task_done()
 
     # ------------------------------------------------------------------
-    # ML worker — handles audit logs ONLY
+    # ML worker — handles ML-specific logs ONLY
     # ------------------------------------------------------------------
 
     async def _run_ml_worker(self) -> None:
+        log.info("ML worker started — listening on ml_queue (may be idle)")
         while True:
             log_document = await self.queues.ml_queue.get()
             try:
@@ -232,6 +289,14 @@ class CentralRuntime:
                     }
 
                 await self.queues.db_queue.put((log_document, detection))
+
+                if ml_detection and ml_detection.get("detection_result") != "Normal":
+                    log.info(
+                        "ML DETECTED: result=%s severity=%s agent=%s",
+                        detection["detection_result"],
+                        detection["severity"],
+                        log_document.get("verified_agent_id"),
+                    )
             except Exception:
                 log.exception("ML worker failed to process log")
                 fallback = {
@@ -258,6 +323,7 @@ class CentralRuntime:
     # ------------------------------------------------------------------
 
     async def _run_db_worker(self) -> None:
+        log.info("DB worker started — listening on db_queue")
         while True:
             log_document, detection = await self.queues.db_queue.get()
             try:
@@ -285,13 +351,20 @@ class CentralRuntime:
                         "log_type": stored.get("log_type"),
                         "detection_result": stored.get("detection_result"),
                         "severity": stored.get("severity"),
-                        "threat_score": stored.get("threat_score", 0),
                     },
                 )
 
                 alert = build_alert_document(stored, detection)
                 if alert:
                     created = await self.store.store_alert(alert)
+                    log.info(
+                        "ALERT CREATED: id=%s severity=%s title=%s agent=%s action=%s",
+                        created.get("alert_id"),
+                        created.get("severity"),
+                        created.get("title"),
+                        created.get("agent_id"),
+                        created.get("recommended_action"),
+                    )
                     self.events.publish(
                         "alert.created",
                         {

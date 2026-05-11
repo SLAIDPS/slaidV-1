@@ -233,6 +233,18 @@ class MLEngine:
                      self.gbm_model is not None, self.scaler is not None,
                      self.ae_model is not None, len(self.encoders), self.n_features)
 
+    def reload_models(self) -> dict[str, Any]:
+        """Reload LSTM AE, GBM, scaler, encoders, and stats from disk (after hot deploy)."""
+        self.ae_model = None
+        self.gbm_model = None
+        self.scaler = None
+        self.encoders = {}
+        self.feature_names = list(DEFAULT_FEATURE_NAMES)
+        self.n_features = len(self.feature_names)
+        self.stats = self._load_stats()
+        self._load_optional_models()
+        return self.get_health_report()
+
     @staticmethod
     def _load_serialized(path: Path, name: str) -> Any | None:
         try:

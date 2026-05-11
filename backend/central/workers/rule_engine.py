@@ -23,6 +23,7 @@ class RuleEngine:
     def __init__(self, rules: list = None, on_alert: Callable | None = None, stats: dict = None):
         self.rules: list = rules or []
         self.on_alert: Callable | None = on_alert
+        self.stats: dict[str, Any] = dict(stats) if stats else {}
 
         # Threshold tracking: group_key -> deque of timestamps
         self._threshold_windows: dict[str, deque] = defaultdict(deque)
@@ -105,8 +106,8 @@ class RuleEngine:
             return None
 
         condition = rule.condition or {}
-        count_threshold = condition.get("count", 5)
-        timeframe = condition.get("timeframe", 60)
+        count_threshold = int(condition.get("count", 5))
+        timeframe = int(condition.get("timeframe", 60))
 
         group_key = f"{rule.id}:{event.source_ip}:{agent_id}"
         window = self._threshold_windows[group_key]
@@ -176,6 +177,7 @@ class RuleEngine:
     # ────────────────────────────────────────────────
 
     def _build_alert(self, rule, event: LogEvent, agent_id: str, extra_info: dict | None = None) -> dict:
+        desc = getattr(rule, "description", None) or event.description
         alert = {
             "rule_id": rule.id,
             "rule_name": rule.name,
@@ -185,9 +187,10 @@ class RuleEngine:
             "agent_id": agent_id,
             "timestamp": event.timestamp or datetime.now().isoformat(),
             "tags": rule.tags or [],
-            "description": event.description,
+            "description": desc,
             "raw_log": event.raw_log,
             "event_type": event.event_type,
+            "suggested_action": getattr(rule, "suggested_action", "") or None,
         }
         if extra_info:
             alert["extra_info"] = extra_info
@@ -227,6 +230,7 @@ class RuleEngine:
                     "description": a.get("description", ""),
                     "timestamp": a.get("timestamp"),
                     "source": "rule_engine",
+                    "suggested_action": a.get("suggested_action"),
                 }
                 for a in alerts
             ]

@@ -9,3 +9,4 @@ numpy>=1.26.0
 scikit-learn>=1.3.0
 websockets>=12.0
 pyyaml>=6.0.1
+# Optional for LSTM autoencoder inference: pip install tensorflow (see workers/ml_engine.py)

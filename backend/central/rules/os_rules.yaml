@@ -104,3 +104,74 @@ rules:
     severity: medium
     pattern: '(?i)suspicious.connection|unusual connection'
     tags: [network, suspicious]
+
+  # ── SYSLOG / JOURNAL / WINDOWS (agent + simulate log_type alignment) ──
+  - id: SYSLOG_OOM
+    name: "OOM Kill (syslog)"
+    log_type: syslog
+    type: signature
+    severity: medium
+    pattern: '(?i)Out of memory|Killed process'
+    tags: [resource-exhaustion, oom, syslog]
+
+  - id: SYSLOG_SERVICE_FAILED
+    name: "Service Failed State (syslog)"
+    log_type: syslog
+    type: signature
+    severity: medium
+    pattern: '(?i)entered failed state|failed state'
+    tags: [availability, syslog]
+
+  - id: JOURNAL_SUDO_FAIL
+    name: "Sudo Authentication Failures (journal)"
+    log_type: journal
+    type: signature
+    severity: high
+    pattern: '(?i)sudo:.*incorrect password attempts'
+    tags: [privilege-escalation, journal]
+
+  - id: JOURNAL_SSH_BRUTE
+    name: "SSH Failed Password (journal)"
+    log_type: journal
+    type: threshold
+    severity: high
+    pattern: 'Failed password'
+    condition:
+      count: 5
+      timeframe: 120
+    tags: [brute-force, ssh, journal]
+
+  - id: JOURNAL_SERVICE_CRASH
+    name: "Systemd Service Crash (journal)"
+    log_type: journal
+    type: signature
+    severity: medium
+    pattern: '(?i)Main process exited|code=killed|status=9/KILL'
+    tags: [availability, journal]
+
+  - id: WIN_FAILED_LOGON_BURST
+    name: "Windows Failed Logon (threshold)"
+    log_type: windows_event
+    type: threshold
+    severity: high
+    pattern: '(?i)EventID 4625|Failed login'
+    condition:
+      count: 5
+      timeframe: 120
+    tags: [brute-force, windows]
+
+  - id: WIN_PRIV_ESC
+    name: "Windows Special Privileges"
+    log_type: windows_event
+    type: signature
+    severity: high
+    pattern: '(?i)EventID 4672|Special privileges assigned'
+    tags: [privilege-escalation, windows]
+
+  - id: WIN_SUSPICIOUS_SERVICE
+    name: "Windows New Service"
+    log_type: windows_event
+    type: signature
+    severity: medium
+    pattern: '(?i)EventID 7045|New service installed'
+    tags: [persistence, windows]

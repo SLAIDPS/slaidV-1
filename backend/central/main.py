@@ -14,14 +14,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from central.api.logs import router as logs_router
 from central.api.auth import router as auth_router
 from central.api.alerts import router as alerts_router
+from central.api.alerts_manage import router as alerts_manage_router
 from central.api.agents import router as agents_router
 from central.api.commands import router as commands_router
 from central.api.users import router as users_router
 from central.api.config_mgmt import router as config_router
 from central.api.audit_trail import router as audit_router
-from central.api.health import router as health_router
-from central.api.events import router as events_router
-from central.detection import init_engine
+from central.api.ai import router as ai_router
+from central.api.blocked_ips import router as blocked_ips_router
+from central.api.exports import router as exports_router
+from central.api.ml_model import router as ml_model_router
+from central.api.rules import router as rules_router
+from central.api.network import router as network_router
+from central.api.stats import router as stats_router
+from central.api.ws import router as ws_router
+from central.api.simulate import router as simulate_router
 from central.config import (
     API_HOST, API_PORT, DB_WORKERS, LOG_LEVEL,
     ML_WORKERS, REQUIRE_CLIENT_CERT, RULE_WORKERS,
@@ -46,7 +53,6 @@ async def lifespan(app: FastAPI):
     app.state.events = runtime.events
     app.state.rate_limiter = RateLimiter()
     await runtime.start(rule_workers=RULE_WORKERS, ml_workers=ML_WORKERS, db_workers=DB_WORKERS)
-    init_engine()
     yield
     await runtime.stop()
 
@@ -62,21 +68,42 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-app.include_router(health_router)
 app.include_router(logs_router)
 app.include_router(auth_router)
 app.include_router(alerts_router)
+app.include_router(alerts_manage_router)
 app.include_router(agents_router)
 app.include_router(commands_router)
 app.include_router(users_router)
 app.include_router(config_router)
 app.include_router(audit_router)
-app.include_router(events_router)
+app.include_router(ai_router)
+app.include_router(blocked_ips_router)
+app.include_router(exports_router)
+app.include_router(ml_model_router)
+app.include_router(rules_router)
+app.include_router(network_router)
+app.include_router(stats_router)
+app.include_router(simulate_router)
+app.include_router(ws_router)
 
 
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/api/v1/health")
+async def api_health():
+    return {
+        "status": "ok",
+        "queues": app.state.queues.snapshot(),
+        "workers": {
+            "rule": RULE_WORKERS,
+            "ml": ML_WORKERS,
+            "db": DB_WORKERS,
+        },
+    }
 
 
 if __name__ == "__main__":

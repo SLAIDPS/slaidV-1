@@ -27,9 +27,9 @@ services:
     ports:
       - "8443:8443"
     volumes:
-      - ./backend/central:/app
-      - ./ssl:/app/ssl:ro
-      - ml-models:/app/central/ml
+      - ./backend/central:/app/central
+      - ./ssl:/app/central/ssl:ro
+      - ml-models:/app/central/models/ml
     environment:
       - SLAID_MONGO_URI=mongodb://mongodb:27017
       - SLAID_ALLOW_MEMORY_STORE=true
